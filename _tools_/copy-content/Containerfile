@@ -6,3 +6,6 @@ COPY bootstrap.sh /bootstrap.sh
 RUN chmod 0755 /bootstrap.sh
 
 ENTRYPOINT ["/bootstrap.sh"]
+
+# Just an sleep but that will kill all children so it terminates ok if CTL+C or podman stop
+CMD ["sh", "-c", "sleep 2147483647 & child=$!; trap 'kill -TERM \"$child\" 2>/dev/null; wait \"$child\"; exit 0' INT TERM; wait \"$child\""]

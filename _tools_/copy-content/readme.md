@@ -1,15 +1,18 @@
 # Container payload seeder
 
-This small BusyBox-based container copies a directory embedded in its image to a directory on the host.
+This small BusyBox-based container copies a directory embedded in its image to a directory on the host, then stays running.
 
 It is useful for delivering configuration templates, scripts, certificates, static assets, or any other versioned payload together with a container image. The container never receives unrestricted access to the host: it can write only to the directory explicitly bind-mounted at `/host-output`.
 
+Remaining running is intentional. Podman's registry auto-update mechanism operates on running, systemd-managed containers. When it detects a new image, it pulls it and restarts the service; the restart runs the copy step again and deploys the payload from the new image.
+
 ## How it works
 
-The image contains the payload at `/payload`. When the container starts, `bootstrap.sh` creates `/host-output` and runs:
+The image contains the payload at `/payload`. When the container starts, `bootstrap.sh` creates `/host-output`, copies the payload, and finally executes the default `sleep` command:
 
 ```sh
 cp -pR /payload/. /host-output/
+exec "$@"
 ```
 
 The trailing `/.` is intentional: it copies the *contents* of `payload`, rather than creating an extra `payload` directory in the destination.
@@ -54,6 +57,7 @@ mkdir -p /tmp/config-seeder-test
 podman run --rm \
   --name config-seeder-test \
   -v /tmp/config-seeder-test:/host-output:Z \
+  -d \
   quay.io/example/config-seeder:1.0.0
 ```
 
@@ -65,49 +69,24 @@ Inspect the copied files, permissions, and ownership:
 find /tmp/config-seeder-test -printf '%M %u:%g %p\n'
 ```
 
+Stop the test container when finished:
+
+```bash
+podman stop config-seeder-test
+```
+
 To deploy to another location, change only the host side of the bind mount:
 
 ```bash
 podman run --rm \
+  -d \
   -v /etc/my-application:/host-output:Z \
   quay.io/example/config-seeder:1.0.0
 ```
 
-## Quadlet and image updates
+## Automatic updates with Quadlet
 
-`podman auto-update` updates **running** systemd-managed containers. Since a one-shot seeder exits immediately, make it remain running after the copy so Podman can detect and restart it when the registry image changes.
-
-Use this `Containerfile` form for the Quadlet deployment:
-
-```Dockerfile
-FROM docker.io/library/busybox:1.37
-
-COPY payload/ /payload/
-COPY bootstrap.sh /bootstrap.sh
-
-RUN chmod 0755 /bootstrap.sh
-
-ENTRYPOINT ["/bootstrap.sh"]
-CMD ["sleep", "2147483647"]
-```
-
-And add this final line to `bootstrap.sh`:
-
-```sh
-exec "$@"
-```
-
-The complete script then is:
-
-```sh
-#!/bin/sh
-set -eu
-
-mkdir -p /host-output/
-cp -pR /payload/. /host-output/
-
-exec "$@"
-```
+The supplied `Containerfile` and `bootstrap.sh` already keep the container alive after the copy. This is required for `AutoUpdate=registry`: Podman checks running systemd-managed containers, pulls a changed image digest, and restarts their service. Restarting the service starts a new container from the new image and copies its `/payload` content to the host again.
 
 Create `/etc/containers/systemd/config-seeder.container`:
 
