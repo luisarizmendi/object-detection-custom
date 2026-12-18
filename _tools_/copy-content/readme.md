@@ -1,18 +1,17 @@
 # Container payload seeder
 
-This small BusyBox-based container copies a directory embedded in its image to a directory on the host, then stays running.
+This small BusyBox-based container copies a directory embedded in its image to a directory on the host.
 
 It is useful for delivering configuration templates, scripts, certificates, static assets, or any other versioned payload together with a container image. The container never receives unrestricted access to the host: it can write only to the directory explicitly bind-mounted at `/host-output`.
 
-Remaining running is intentional. Podman's registry auto-update mechanism operates on running, systemd-managed containers. When it detects a new image, it pulls it and restarts the service; the restart runs the copy step again and deploys the payload from the new image.
+By default this is a one-shot container: it copies the payload and exits successfully. Set `KEEP_RUNNING=true` when it is managed by a Quadlet unit with registry auto-updates. In that mode it stays alive after copying, allowing Podman to detect an updated image, restart the service, and run the copy step again.
 
 ## How it works
 
-The image contains the payload at `/payload`. When the container starts, `bootstrap.sh` creates `/host-output`, copies the payload, and finally executes the default `sleep` command:
+The image contains the payload at `/payload`. When the container starts, `bootstrap.sh` creates `/host-output` and copies the payload:
 
 ```sh
 cp -pR /payload/. /host-output/
-exec "$@"
 ```
 
 The trailing `/.` is intentional: it copies the *contents* of `payload`, rather than creating an extra `payload` directory in the destination.
@@ -47,7 +46,7 @@ Publish it when it is ready:
 podman push quay.io/example/config-seeder:1.0.0
 ```
 
-## Test with `podman run`
+## One-shot usage with `podman run`
 
 Create a disposable host directory and run the seeder:
 
@@ -57,7 +56,6 @@ mkdir -p /tmp/config-seeder-test
 podman run --rm \
   --name config-seeder-test \
   -v /tmp/config-seeder-test:/host-output:Z \
-  -d \
   quay.io/example/config-seeder:1.0.0
 ```
 
@@ -69,24 +67,19 @@ Inspect the copied files, permissions, and ownership:
 find /tmp/config-seeder-test -printf '%M %u:%g %p\n'
 ```
 
-The container keeps running after the copy is done (see "Why" in next section). If you want, you can stop the container when finished running:
-
-```bash
-podman stop config-seeder-test
-```
-
 To deploy to another location, change only the host side of the bind mount:
 
 ```bash
 podman run --rm \
-  -d \
   -v /etc/my-application:/host-output:Z \
   quay.io/example/config-seeder:1.0.0
 ```
 
 ## Automatic updates with Quadlet
 
-The supplied `Containerfile` and `bootstrap.sh` already keep the container alive after the copy. This is required for `AutoUpdate=registry`: Podman checks running systemd-managed containers, pulls a changed image digest, and restarts their service. Restarting the service starts a new container from the new image and copies its `/payload` content to the host again.
+`podman auto-update` checks running systemd-managed containers. A one-shot seeder has already exited, so it cannot be selected for an automatic registry update. The Quadlet unit therefore enables persistent mode with `KEEP_RUNNING=true`.
+
+In persistent mode, the script runs `sleep` as a child and handles `SIGINT` and `SIGTERM` itself. This is important because a bare `sleep` used as container PID 1 can ignore those termination signals. The script stops the child and exits cleanly when systemd stops or restarts the service.
 
 Create `/etc/containers/systemd/config-seeder.container`:
 
@@ -97,6 +90,7 @@ Description=Copy the config-seeder image payload to the host
 [Container]
 Image=quay.io/example/config-seeder:latest
 Volume=/datos/contenedores/volumenes/my-application/config:/host-output:Z
+Environment=KEEP_RUNNING=true
 AutoUpdate=registry
 
 [Service]
@@ -118,7 +112,7 @@ systemctl enable --now config-seeder.service
 systemctl enable --now podman-auto-update.timer
 ```
 
-When the timer finds a new image digest, Podman pulls the image and restarts `config-seeder.service`. The new container runs `bootstrap.sh` again, copying the updated payload to the host before going back to sleep.
+When the timer finds a new image digest, Podman pulls the image and restarts `config-seeder.service`. The new container runs `bootstrap.sh` again, copies the updated payload to the host, and remains running until the next restart or stop.
 
 To check for updates immediately instead of waiting for the timer:
 
