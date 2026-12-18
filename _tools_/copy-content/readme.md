@@ -89,11 +89,13 @@ Description=Copy the config-seeder image payload to the host
 
 [Container]
 Image=quay.io/example/config-seeder:latest
-Volume=/datos/contenedores/volumenes/my-application/config:/host-output:Z
+Volume=/var/lib/my-application/config:/host-output:Z
 Environment=KEEP_RUNNING=true
 AutoUpdate=registry
 
 [Service]
+ExecStartPre=/usr/bin/mkdir -p /var/lib/my-application/config
+
 Restart=always
 
 [Install]
@@ -105,7 +107,7 @@ Use a fully qualified image reference, such as `quay.io/example/config-seeder:la
 Enable the service and the Podman update timer:
 
 ```bash
-install -d -m 0750 /datos/contenedores/volumenes/my-application/config
+install -d -m 0750 /var/lib/my-application/config
 
 systemctl daemon-reload
 systemctl enable --now config-seeder.service
