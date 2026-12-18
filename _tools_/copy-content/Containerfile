@@ -1,0 +1,8 @@
+FROM docker.io/library/busybox:1.37
+
+COPY payload/ /payload/
+COPY bootstrap.sh /bootstrap.sh
+
+RUN chmod 0755 /bootstrap.sh
+
+ENTRYPOINT ["/bootstrap.sh"]
