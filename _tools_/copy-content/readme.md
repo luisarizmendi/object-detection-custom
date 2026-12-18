@@ -69,7 +69,7 @@ Inspect the copied files, permissions, and ownership:
 find /tmp/config-seeder-test -printf '%M %u:%g %p\n'
 ```
 
-Stop the test container when finished:
+The container keeps running after the copy is done (see "Why" in next section). If you want, you can stop the container when finished running:
 
 ```bash
 podman stop config-seeder-test
